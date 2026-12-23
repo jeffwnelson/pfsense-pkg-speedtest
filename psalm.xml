@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<psalm xmlns="https://getpsalm.org/schema/config" errorLevel="8" allFunctionsGlobal="true" errorBaseline=".github/ci/psalm-baseline.xml">
+    <projectFiles>
+        <directory name="files/usr/local/pkg"/>
+        <directory name="files/usr/local/www"/>
+    </projectFiles>
+    <fileExtensions>
+        <extension name="php"/>
+        <extension name="inc"/>
+    </fileExtensions>
+    <stubs><file name=".github/ci/gui.phpstub"/></stubs>
+    <!-- pfSense supplies its includes, GUI helpers and dashboard globals at runtime. -->
+    <issueHandlers>
+        <MissingFile errorLevel="suppress"/>
+        <UndefinedFunction errorLevel="suppress"/>
+        <UndefinedGlobalVariable errorLevel="suppress"/>
+        <UnusedParam errorLevel="suppress"/>
+        <UnusedVariable errorLevel="suppress"/>
+        <UnusedForeachValue errorLevel="suppress"/>
+    </issueHandlers>
+</psalm>

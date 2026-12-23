@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<files psalm-version="7.48.2@615521ee8bc62e4663d9fb6b3ef5daea28365be6">
+  <file src="files/usr/local/www/widgets/widgets/speedtest.widget.php">
+    <TaintedHtml>
+      <code><![CDATA[<?=json_encode($widgetkey)?>]]></code>
+      <code><![CDATA[<?=json_encode('#' . $widgetkey . '-status')?>]]></code>
+      <code><![CDATA[<?=json_encode('#' . $widgetkey . '-sttblbody')?>]]></code>
+    </TaintedHtml>
+    <TaintedTextWithQuotes>
+      <code><![CDATA[<?=json_encode($widgetkey)?>]]></code>
+      <code><![CDATA[<?=json_encode('#' . $widgetkey . '-status')?>]]></code>
+      <code><![CDATA[<?=json_encode('#' . $widgetkey . '-sttblbody')?>]]></code>
+    </TaintedTextWithQuotes>
+  </file>
+</files>

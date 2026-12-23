@@ -1,5 +1,5 @@
 # Changelog
-All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
+For releases after v0.4.0, see [GitHub Releases](https://github.com/jeffwnelson/pfsense-pkg-speedtest/releases). See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
 

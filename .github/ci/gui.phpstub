@@ -1,0 +1,23 @@
+<?php
+// Minimal pfSense form signatures for static analysis of the Updates page.
+class Form {
+    public function __construct(bool $save) {}
+    public function add(Form_Section $section): void {}
+    public function addGlobal(Form_Button $button): void {}
+    public function __toString(): string {}
+}
+class Form_Section {
+    public function __construct(string $title) {}
+    public function addInput($input) {}
+}
+class Form_StaticText {
+    public function __construct($label, $value) {}
+}
+class Form_Select {
+    public function __construct($name, $label, $selected, $options) {}
+}
+class Form_Button {
+    public function __construct($name, $label, $url, $icon) {}
+    public function addClass(string $class): void {}
+    public function setDisabled(): void {}
+}

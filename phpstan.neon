@@ -1,0 +1,9 @@
+parameters:
+    level: 3
+    paths:
+        - files/usr/local/pkg
+    fileExtensions:
+        - php
+        - inc
+    scanDirectories:
+        - tests/stubs/pfsense
