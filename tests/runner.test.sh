@@ -24,7 +24,7 @@ field() {
 }
 
 # setup <name> <others-json>: fresh store root plus a runtime dir holding the
-# lock, running.json and runner inputs, as speedtest_start() leaves them.
+# lock and runner inputs, with an empty status placeholder.
 setup() {
 	root="$tmp/$1/db"
 	run_dir="$tmp/$1/run"
@@ -123,5 +123,30 @@ go 203.0.113.45 "$fake"
 [ "$(field "$root" trigger)" = manual ] || fail runner_default_trigger "trigger=$(field "$root" trigger)"
 cleaned runner_default_trigger
 
-[ "$rc" -eq 0 ] && echo "ok runner (10 cases)"
+setup runner_no_timeout "$NOOTHERS"
+original_path=$PATH
+mkdir "$tmp/minimal"
+for tool in sh date dirname rm; do
+	ln -s "$(command -v "$tool")" "$tmp/minimal/$tool"
+done
+(export PATH="$tmp/minimal" FAKE_MARKER="$root/marker"; go 203.0.113.45 "$fake")
+[ "$(field "$root" error)" = "timeout utility unavailable" ] || fail runner_no_timeout "error"
+[ ! -e "$root/marker" ] || fail runner_no_timeout "binary was invoked"
+cleaned runner_no_timeout
+
+setup runner_storage_error "$NOOTHERS"
+mkdir -p "$root/METRO_GW/history.jsonl"
+cat >"$tmp/minimal/logger" <<'LOGGER'
+#!/bin/sh
+echo "$*" >"$FAKE_LOG"
+LOGGER
+chmod +x "$tmp/minimal/logger"
+if (export PATH="$tmp/minimal:$original_path" FAKE_LOG="$tmp/log"; go 203.0.113.45 "$fake" 2>/dev/null); then
+	fail runner_storage_error "expected nonzero exit"
+fi
+[ "$(field "$root" state)" = pass ] || fail runner_storage_error "latest result overwritten"
+grep -q 'METRO_GW' "$tmp/log" || fail runner_storage_error "missing log"
+cleaned runner_storage_error
+
+[ "$rc" -eq 0 ] && echo "ok runner (12 cases)"
 exit "$rc"

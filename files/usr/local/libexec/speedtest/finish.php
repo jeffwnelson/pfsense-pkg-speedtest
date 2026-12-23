@@ -4,8 +4,8 @@
  * Licensed under the Apache License, Version 2.0.
  *
  * Turn a finished Ookla run into a stored record.
- * Usage: finish.php <gwname> <ifname> <addr> <root> <cap> <others_json>
- *                   <gwcfg_json> <stdout_file> <stderr_file> <exit_code>
+ * Usage: finish.php <gwname> <ifname> <addr> <root> <cap> <others_json_path>
+ *                   <gwcfg_json_path> <stdout_file> <stderr_file> <exit_code>
  * Env: SPEEDTEST_LIB, SPEEDTEST_TIMEOUT, SPEEDTEST_PRESET_ERROR.
  * Records are encoded by speedtest_store_write() (invalid UTF-8 substituted).
  */
@@ -49,5 +49,5 @@ $record = speedtest_build_record($gw, $ifname, $addr, $gwcfg, $ookla, $error, da
 $record = speedtest_apply_egress($record, $others);
 if (!speedtest_store_write($root, $record, (int)$cap)) {
 	fwrite(STDERR, "finish.php: could not write result for $gw under $root\n");
-	exit(1);
+	exit(3);
 }

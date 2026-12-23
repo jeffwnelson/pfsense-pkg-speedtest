@@ -27,7 +27,7 @@ assert_null(speedtest_store_latest($root,'../evil'),'unsafe gateway read null');
 assert_eq('0755', substr(sprintf('%o',fileperms("$root/QUANTUM_GW")),-4),'dir perms');
 assert_eq('0644', substr(sprintf('%o',fileperms("$root/QUANTUM_GW/latest.json")),-4),'latest perms');
 assert_eq('0644', substr(sprintf('%o',fileperms("$root/QUANTUM_GW/history.jsonl")),-4),'history perms');
-assert_eq(['history.jsonl','last_public_ip','latest.json'], array_values(array_diff(scandir("$root/METRONET_GW"),['.','..'])),'no temp files left');
+assert_eq(['history.jsonl','history.jsonl.count','last_public_ip','latest.json'], array_values(array_diff(scandir("$root/METRONET_GW"),['.','..'])),'no temp files left');
 
 /* last_public_ip: only runs whose egress is trusted update it. */
 $lp = function () use ($root) { return speedtest_store_last_public_ips($root, ['LP_GW'])['LP_GW']; };
@@ -59,6 +59,22 @@ $e = speedtest_store_latest($root,'ENC_GW');
 assert_eq('error', $e['state'], 'unencodable record stored as error'); assert_eq('f', $e['ran_at'], 'fallback keeps ran_at');
 assert_true(strpos($e['error'], 'could not encode result') === 0, 'fallback error text');
 assert_true(!speedtest_store_write("$root/ENC_GW/latest.json", ['gateway'=>'X','state'=>'pass'], 10), 'unwritable root returns false');
+
+/* A missing index (legacy install) and a reduced cap must both work. */
+unlink("$root/LP_GW/history.jsonl.count");
+assert_true(speedtest_store_write($root, ['gateway'=>'LP_GW','state'=>'error','ran_at'=>'new'], 2), 'shrink legacy history');
+assert_eq(['new','d'], array_column(speedtest_store_history($root,'LP_GW',10), 'ran_at'), 'retain newest on shrink');
+mkdir("$root/LP_GW/history.jsonl.tmp." . getmypid());
+assert_true(!speedtest_store_write($root, ['gateway'=>'LP_GW','state'=>'error'], 2), 'report failed compaction');
+rmdir("$root/LP_GW/history.jsonl.tmp." . getmypid());
+assert_eq(['new','d'], array_column(speedtest_store_history($root,'LP_GW',10), 'ran_at'), 'failed trim preserves history');
+mkdir("$root/BAD_GW/history.jsonl", 0755, true);
+assert_true(!speedtest_store_write($root, ['gateway'=>'BAD_GW','state'=>'error'], 3), 'report failed append');
+rmdir("$root/BAD_GW/history.jsonl");
+
+file_put_contents("$root/LP_GW/history.jsonl", '{"partial":', FILE_APPEND);
+assert_true(speedtest_store_write($root, ['gateway'=>'LP_GW','state'=>'error','ran_at'=>'recovered'], 3), 'recover interrupted append');
+assert_eq('recovered', speedtest_store_history($root,'LP_GW',1)[0]['ran_at'], 'partial line does not consume the next result');
 
 /* Cleanup */
 foreach (glob("$root/*/*") as $f) { unlink($f); }

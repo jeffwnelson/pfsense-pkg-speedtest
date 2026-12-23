@@ -44,7 +44,7 @@ url_old="file://$tmp/rel/v0.2.2/pfSense-pkg-speedtest-0.2.2.pkg"
 
 # Fresh state; $1 = installed version. Sets the env update.sh reads.
 setup() {
-	rm -rf "$tmp/run" "$tmp/t"
+	rm -rf "${tmp:?}/run" "$tmp/t"
 	mkdir -p "$tmp/t"
 	: >"$tmp/pkg.log"
 	rm -f "$tmp/resynced"

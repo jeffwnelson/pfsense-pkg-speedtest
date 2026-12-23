@@ -8,17 +8,17 @@ Run Ookla speed tests on each WAN of your pfSense firewall, and see the results 
 
 ## Features
 
-- **One test per WAN.** Each test is bound to the gateway's own address, so it measures that link and nothing else.
+- **One test per WAN.** The CLI binds to the selected gateway's interface address.
 - **Dashboard widget.** Start a test with one click and see download, upload, ping and when it last ran.
 - **Pass or fail.** Enter the speed your ISP sells you, and each result is marked pass, warn or fail against it.
-- **Wrong-WAN check.** If a test leaves through a different WAN than the one you picked, the result is flagged instead of counted.
-- **Scheduled tests.** Run each gateway every 1, 3, 6 or 12 hours, or daily. Gateways never test at the same time.
+- **Wrong-WAN check.** The widget flags a possible routing mismatch when the public IP matches another configured WAN.
+- **Scheduled tests.** Run each gateway every 1, 3, 6 or 12 hours, or daily. Only one test runs at a time.
 - **Built-in updater.** See new releases and their notes, then install, update or roll back from the GUI or the shell.
 
 ## Requirements
 
-- pfSense CE 2.9 or newer on amd64
-- Internet access to `github.com` (package and updates) and `install.speedtest.net` (Ookla CLI)
+- pfSense CE 2.9 on amd64 (the package targets the FreeBSD 16 ABI)
+- Internet access to `github.com` and `api.github.com` (package and updates) and `install.speedtest.net` (Ookla CLI)
 
 ## Install
 
@@ -26,10 +26,10 @@ Run Ookla speed tests on each WAN of your pfSense firewall, and see the results 
 2. On the firewall, open **Diagnostics > Command Prompt** (or SSH in as root) and run the commands below, with `VERSION` set to that number:
 
 ```sh
-VERSION=0.3.3
-cd /tmp
-fetch https://github.com/jeffwnelson/pfsense-pkg-speedtest/releases/download/v$VERSION/pfSense-pkg-speedtest-$VERSION.pkg
-fetch https://github.com/jeffwnelson/pfsense-pkg-speedtest/releases/download/v$VERSION/pfSense-pkg-speedtest-$VERSION.pkg.sha256
+VERSION=0.4.2
+cd "$(mktemp -d)" &&
+fetch https://github.com/jeffwnelson/pfsense-pkg-speedtest/releases/download/v$VERSION/pfSense-pkg-speedtest-$VERSION.pkg &&
+fetch https://github.com/jeffwnelson/pfsense-pkg-speedtest/releases/download/v$VERSION/pfSense-pkg-speedtest-$VERSION.pkg.sha256 &&
 sha256 -c "$(cut -d' ' -f1 pfSense-pkg-speedtest-$VERSION.pkg.sha256)" pfSense-pkg-speedtest-$VERSION.pkg && pkg-static add pfSense-pkg-speedtest-$VERSION.pkg
 ```
 
@@ -38,6 +38,8 @@ The install also downloads the Ookla Speedtest CLI and checks it against a pinne
 After the first install, use the **Updates** tab for new versions.
 
 ## Setup
+
+Your account needs the **WebCfg - Services: Speedtest** privilege for the settings and widget.
 
 1. Go to **Services > Speedtest > Gateways** and add a row for each WAN you want to test.
    - **Advertised download / upload:** the speeds your ISP sells you, in Mbps. Leave blank to skip the pass/fail check.
@@ -48,7 +50,7 @@ After the first install, use the **Updates** tab for new versions.
 
 ### How results are rated
 
-The widget colors each speed by how it compares to the advertised speed:
+Both speeds use the lower of the download and upload ratings. Directions with no advertised speed are ignored. The calculation uses the measured speed before rounding the displayed percentage.
 
 | Color | Meaning |
 |---|---|
@@ -57,7 +59,7 @@ The widget colors each speed by how it compares to the advertised speed:
 | Red (fail) | Below 50% of the advertised speed |
 | Gray | No advertised speed was entered, so there is nothing to compare |
 
-If a test's public IP belongs to another gateway, it left through the wrong WAN. The widget shows an error for that run instead of speeds.
+The widget displays **egress?** if the public IP matches another configured gateway's interface address or last accepted public IP. Shared or reassigned addresses can cause false alarms. A wrong route can also go undetected if the other address is unknown.
 
 ### General settings
 
@@ -72,9 +74,16 @@ Found at **Services > Speedtest > General**:
 
 ## Scheduled tests
 
-Each gateway with an interval gets its own cron job. The package adds, changes and removes these jobs for you when you save a settings page. Gateways are spread 7 minutes apart so two WANs never test at once. A scheduled run is skipped (and logged) if another test is already running or the package is disabled. Scheduled results show a clock icon in the widget.
+Each gateway with an interval gets its own cron job. The package adds, changes and removes these jobs for you when you save a settings page. The first job starts on the hour. Each additional job advances the minute by seven, wrapping at 60. Daily jobs run during the 03:00 hour. A scheduled run is skipped (and logged) if another test is already running or the package is disabled. Scheduled results show a clock icon in the widget.
 
 If you rename or remove a gateway under **System > Routing**, delete its row on the Gateways tab too.
+
+## Troubleshooting
+
+- **Widget missing or empty** — Check the Speedtest privilege, add at least one IPv4 gateway on the Gateways tab, and check the widget’s gateway filters.
+- **CLI missing** — Check DNS and HTTPS access to `install.speedtest.net`, then use **General > Reinstall CLI**. A failed candidate check leaves the existing binary in place.
+- **Test error** — Hover over the error for details. For an interface with no address, check its IPv4 configuration and link status.
+- **Missing scheduled run** — Look for `speedtest:` in the system log. A busy or disabled test is skipped until its next scheduled time. The widget refreshes every minute while idle.
 
 ## Updates
 
@@ -99,7 +108,7 @@ Installing updates from the GUI needs the **WebCfg - Services: Speedtest: Update
 pkg-static delete pfSense-pkg-speedtest
 ```
 
-Stored results are kept unless **Remove data on uninstall** is checked.
+Stored results are kept unless **Remove data on uninstall** is checked. Results live under `/var/db/speedtest`, or `/usr/local/share/pfSense-pkg-speedtest/db` when RAM disks are enabled. Changing the RAM disk setting does not migrate old results.
 
 ## Building from source
 
@@ -111,7 +120,7 @@ sh tests/run.sh
 sh build.sh 0.0.0
 ```
 
-The package is written to `dist/`.
+The package is written to `dist/`. The tests include a dry build that clears `dist/`. Use `SPEEDTEST_OFFLINE=1 sh tests/run.sh` to skip the real Ookla downloads. The installer replacement test still runs locally.
 
 ### CI checks
 

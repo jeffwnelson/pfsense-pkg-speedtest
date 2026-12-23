@@ -19,6 +19,13 @@
  */
 
 require_once("guiconfig.inc");
+/* The dashboard includes this file in its own request context. */
+if (!isAllowedPage('/pkg_edit.php?xml=speedtest.xml')) {
+	if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+		http_response_code(403);
+	}
+	return;
+}
 require_once("pfsense-utils.inc");
 require_once("functions.inc");
 require_once("/usr/local/www/widgets/include/speedtest.inc");
@@ -195,7 +202,7 @@ events.push(function(){
 	var inflight = false;
 	var polls = 0;
 	var seen = false;
-	var MAX_POLLS = 75; // 2 s apart: give up after 150 s (runner hard limit is 90 s)
+	var MAX_POLLS = 75; // 75 requests at 2 s intervals, skipping ticks while a request is pending
 
 	function setStatus(text, danger) {
 		$status.text(text).toggleClass('text-danger', !!danger).toggleClass('text-muted', !danger);
@@ -280,6 +287,7 @@ events.push(function(){
 			type: "GET",
 			url: url,
 			data: {act: "status", widgetkey: widgetkey},
+			timeout: 10000,
 			dataType: "json"
 		}).done(function(s) {
 			swapRows(s.rows_html);

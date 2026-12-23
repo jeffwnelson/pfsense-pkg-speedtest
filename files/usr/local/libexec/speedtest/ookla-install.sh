@@ -6,7 +6,7 @@
 # Usage: ookla-install.sh <manifest.json> <freebsd_major> <dest_bin> [wanted_version]
 # Exit: 0 ok, 1 usage/download error, 2 no matching build,
 #       3 checksum mismatch, 4 binary not runnable.
-# Test-only env: SPEEDTEST_SKIP_EXEC=1 skips running the installed binary.
+# Test-only env: SPEEDTEST_SKIP_EXEC=1 skips running the candidate binary.
 set -eu
 
 if [ $# -lt 3 ] || [ $# -gt 4 ]; then
@@ -20,8 +20,10 @@ wanted=${4:-}
 php=${SPEEDTEST_PHP:-/usr/local/bin/php}
 lib=${SPEEDTEST_LIB:-/usr/local/pkg/speedtest_lib.inc}
 
-tmpdir=$(mktemp -d)
-trap 'rm -rf "$tmpdir"; rm -f "$dest.tmp"' EXIT
+# Stage beside the target so publishing the verified candidate is a rename.
+tmpdir=$(mktemp -d "$dest.install.XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT
+candidate="$tmpdir/ookla-speedtest"
 
 # Print one field of the selected build; empty output means no build.
 build_field() {
@@ -65,21 +67,20 @@ if [ "$(stat -f %z "$pkg")" != "$pkg_size" ] || [ "$(sha256_of "$pkg")" != "$pkg
 	exit 3
 fi
 
-tar -xOf "$pkg" /usr/local/bin/speedtest >"$dest.tmp" 2>/dev/null \
+tar -xOf "$pkg" /usr/local/bin/speedtest >"$candidate" 2>/dev/null \
 	|| { echo "cannot extract binary from package" >&2; exit 1; }
-if [ -n "$bin_sha" ] && [ "$(sha256_of "$dest.tmp")" != "$bin_sha" ]; then
+if [ -n "$bin_sha" ] && [ "$(sha256_of "$candidate")" != "$bin_sha" ]; then
 	echo "binary checksum mismatch" >&2
 	exit 3
 fi
-chmod 555 "$dest.tmp"
-mv -f "$dest.tmp" "$dest"
+chmod 555 "$candidate"
 
 if [ "${SPEEDTEST_SKIP_EXEC:-}" != 1 ]; then
-	if ! out=$("$dest" --accept-license --accept-gdpr --version 2>&1); then
-		rm -f "$dest"
-		echo "installed binary is not runnable" >&2
+	if ! out=$("$candidate" --accept-license --accept-gdpr --version 2>&1); then
+		echo "candidate binary is not runnable" >&2
 		exit 4
 	fi
 	version=$(printf '%s\n' "$out" | sed -n '1p')
 fi
+mv -f "$candidate" "$dest"
 echo "installed $version (freebsd$build_major)"
