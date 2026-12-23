@@ -103,4 +103,5 @@
 	]]>
 	</custom_php_validation_command>
 	<custom_php_resync_config_command><![CDATA[speedtest_resync();]]></custom_php_resync_config_command>
+	<custom_delete_php_command><![CDATA[speedtest_resync();]]></custom_delete_php_command>
 </packagegui>

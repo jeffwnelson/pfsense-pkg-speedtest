@@ -97,7 +97,7 @@ $section->addInput(new Form_StaticText(gettext('Release date'),
     ->setHelp(gettext("The latest release's publish date."));
 $section->addInput(new Form_StaticText(gettext('Last checked'),
     $h($rel['fetched_at'] ? date('Y-m-d H:i', $rel['fetched_at']) : gettext('never'))))
-    ->setHelp(gettext('Checked daily in the background (unless disabled on the General tab) and at most hourly when this page is opened.'));
+    ->setHelp(gettext('Automatic page checks reuse successful results for an hour and retry failures after one minute. Check now bypasses the cache.'));
 $form->add($section);
 
 if ($releases) {

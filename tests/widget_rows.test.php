@@ -50,7 +50,9 @@ assert_true(has(date('Y-m-d H:i', strtotime('2026-10-23T10:05:00-05:00')), $h), 
 assert_true(has('never', $h), 'never for missing result');
 assert_true(has('4.3 ms', $h) || has('4.2 ms', $h), 'ping shown');
 assert_true(has('data-gw="QUANTUM_GW"', $h), 'run button data-gw');
-assert_true(has('fa-chevron-right', $h), 'detail toggle');
+assert_true(has('<button type="button" class="btn btn-link btn-xs speedtest-toggle" aria-expanded="false" aria-label="Details for QUANTUM_GW"', $h), 'keyboard accessible detail toggle');
+assert_eq(2, substr_count($h, '<button type="button" class="btn btn-xs btn-default speedtest-run'), 'native run buttons');
+assert_true(has('aria-label="Run speedtest QUANTUM_GW"', $h), 'run button identifies gateway');
 assert_true(has('198.51.100.1', $h) && has('Denver', $h), 'detail content');
 
 $h = speedtest_render_rows($gws, ['QUANTUM_GW' => $measured], null, [], false, false, 'wk');

@@ -28,8 +28,8 @@ $manifest = [
 	'version' => $argv[1],
 	'origin' => 'net/' . $name,
 	'comment' => 'Per-WAN Ookla speedtests for pfSense',
-	'desc' => 'On-demand Ookla Speedtest CLI runs per WAN gateway, '
-		. 'started and shown from a dashboard widget.',
+	'desc' => 'On-demand and scheduled Ookla Speedtest CLI runs per WAN gateway, '
+		. 'with results and manual controls in a dashboard widget.',
 	'maintainer' => 'jeff@tuxy.io',
 	'www' => 'https://github.com/jeffwnelson/pfsense-pkg-speedtest',
 	'abi' => 'FreeBSD:16:amd64',

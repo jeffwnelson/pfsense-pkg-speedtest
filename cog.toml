@@ -1,13 +1,14 @@
 # Copyright 2026 Jeff Nelson
 # Licensed under the Apache License, Version 2.0.
 #
-# Cocogitto: conventional commits, version bumps and CHANGELOG.md.
+# Cocogitto derives versions and GitHub release notes from conventional commits.
 # Every push to main is released by .github/workflows/release.yml.
 tag_prefix = "v"
 branch_whitelist = ["main"]
 ignore_merge_commits = true
 
 [changelog]
+# The release job uses this file locally and never pushes the generated changes.
 path = "CHANGELOG.md"
 template = ".cog/changelog.tera"
 remote = "github.com"

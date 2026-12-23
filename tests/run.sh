@@ -65,6 +65,12 @@ $(find files \( -path '*/usr/local/pkg/*.xml' -o -name info.xml \))
 EOT
 
 if command -v node >/dev/null 2>&1; then
+	if node tests/widget_poll.test.js; then
+		echo "PASS tests/widget_poll.test.js"
+	else
+		echo "FAIL tests/widget_poll.test.js"
+		rc=1
+	fi
 	while IFS= read -r f; do
 		[ -n "$f" ] || continue
 		jsfile=$(mktemp "${TMPDIR:-/tmp}/speedtest-js.XXXXXX") || exit 1

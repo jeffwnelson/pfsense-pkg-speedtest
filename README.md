@@ -26,7 +26,7 @@ Run Ookla speed tests on each WAN of your pfSense firewall, and see the results 
 2. On the firewall, open **Diagnostics > Command Prompt** (or SSH in as root) and run the commands below, with `VERSION` set to that number:
 
 ```sh
-VERSION=0.4.2
+VERSION='X.Y.Z'  # Replace X.Y.Z with the release number without the leading v
 cd "$(mktemp -d)" &&
 fetch https://github.com/jeffwnelson/pfsense-pkg-speedtest/releases/download/v$VERSION/pfSense-pkg-speedtest-$VERSION.pkg &&
 fetch https://github.com/jeffwnelson/pfsense-pkg-speedtest/releases/download/v$VERSION/pfSense-pkg-speedtest-$VERSION.pkg.sha256 &&
@@ -74,20 +74,33 @@ Found at **Services > Speedtest > General**:
 
 ## Scheduled tests
 
-Each gateway with an interval gets its own cron job. The package adds, changes and removes these jobs for you when you save a settings page. The first job starts on the hour. Each additional job advances the minute by seven, wrapping at 60. Daily jobs run during the 03:00 hour. A scheduled run is skipped (and logged) if another test is already running or the package is disabled. Scheduled results show a clock icon in the widget.
+Each gateway with an interval gets its own cron job. The package adds, changes and removes these jobs for you when you save a settings page or delete a gateway row. The first job starts on the hour. Each additional job advances the minute by seven, wrapping at 60. Daily jobs run during the 03:00 hour. A scheduled run is skipped (and logged) if another test is already running or the package is disabled. Scheduled results show a clock icon in the widget.
 
 If you rename or remove a gateway under **System > Routing**, delete its row on the Gateways tab too.
+
+## Result history
+
+The widget shows the latest result for each gateway. The package stores up to 500 results per gateway by default. To see the last ten records in chronological order, replace `WAN_DHCP` with the name shown in the widget and run this on the firewall.
+
+```sh
+tail -n 10 /var/db/speedtest/WAN_DHCP/history.jsonl
+```
+
+With RAM disks enabled, use `/usr/local/share/pfSense-pkg-speedtest/db` in place of `/var/db/speedtest`. Each line is a JSON record. Remove public IP addresses and result links before sharing records.
 
 ## Troubleshooting
 
 - **Widget missing or empty** — Check the Speedtest privilege, add at least one IPv4 gateway on the Gateways tab, and check the widget’s gateway filters.
 - **CLI missing** — Check DNS and HTTPS access to `install.speedtest.net`, then use **General > Reinstall CLI**. A failed candidate check leaves the existing binary in place.
+- **Session expired** — Use the widget’s reload button to reload the dashboard and sign in again.
 - **Test error** — Hover over the error for details. For an interface with no address, check its IPv4 configuration and link status.
 - **Missing scheduled run** — Look for `speedtest:` in the system log. A busy or disabled test is skipped until its next scheduled time. The widget refreshes every minute while idle.
 
 ## Updates
 
 The **Updates** tab shows your version, the latest release and what changed. Pick any version and click **Install** to update, or pick an older one to roll back. Each download is checked against its SHA-256 before it is installed. Your settings, gateways and results are kept.
+
+The Updates page caches successful checks for an hour. If GitHub is unreachable, it shows any cached results and waits one minute before retrying. **Check now** bypasses the cache.
 
 Once a day the package checks for a new release and shows a pfSense notice when one is out. It never installs anything on its own.
 
@@ -96,7 +109,7 @@ The same tools are available from the shell:
 ```sh
 pfsense-speedtest version          # installed version
 pfsense-speedtest check            # is there a newer release?
-pfsense-speedtest list             # all releases
+pfsense-speedtest list             # package versions among the 50 most recent releases
 pfsense-speedtest update [version] # install the latest, or a given version
 ```
 

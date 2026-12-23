@@ -13,6 +13,7 @@ require_once('notices.inc');
 const SPEEDTEST_REPO = 'jeffwnelson/pfsense-pkg-speedtest';
 const SPEEDTEST_RELEASES_API = 'https://api.github.com/repos/' . SPEEDTEST_REPO . '/releases?per_page=50';
 const SPEEDTEST_RELEASES_TTL_S = 3600;
+const SPEEDTEST_RELEASES_RETRY_S = 60;
 const SPEEDTEST_PKG_STATIC = '/usr/local/sbin/pkg-static';
 const SPEEDTEST_UPDATES_URL = '/speedtest_updates.php';
 
@@ -45,28 +46,37 @@ function speedtest_releases_cache_path(): string {
 /*
  * ['releases' => parsed releases (newest first), 'fetched_at' => unix time,
  * 'error' => ?string]. Served from a cache younger than an hour unless
- * $refresh; when GitHub cannot be reached the last good list is returned
- * with an error.
+ * $refresh. A failed fetch keeps the last good list and its original
+ * timestamp. Automatic page loads wait a minute before retrying.
  */
 function speedtest_releases(bool $refresh = false): array {
 	$path = speedtest_releases_cache_path();
-	$cached = null;
+	$cached = ['releases' => [], 'fetched_at' => 0];
+	$failed_at = 0;
+	$error = 'Could not get the release list from GitHub.';
 	if (is_file($path)) {
 		$c = json_decode((string)@file_get_contents($path), true);
 		if (is_array($c) && is_array($c['releases'] ?? null) && isset($c['fetched_at'])) {
 			$cached = ['releases' => $c['releases'], 'fetched_at' => (int)$c['fetched_at']];
+			$failed_at = (int)($c['failed_at'] ?? 0);
 		}
 	}
 	$now = time();
-	if (!$refresh && $cached !== null && $now - $cached['fetched_at'] < SPEEDTEST_RELEASES_TTL_S) {
-		return $cached + ['error' => null];
+	if (!$refresh) {
+		if ($failed_at > 0 && $now - $failed_at < SPEEDTEST_RELEASES_RETRY_S) {
+			return $cached + ['error' => $error];
+		}
+		if (!$failed_at && $now - $cached['fetched_at'] < SPEEDTEST_RELEASES_TTL_S) {
+			return $cached + ['error' => null];
+		}
 	}
 	$body = speedtest_http_get(SPEEDTEST_RELEASES_API);
 	$list = $body === null ? null : json_decode($body, true);
 	if (!is_array($list) || !array_is_list($list)) {
-		$res = $cached ?? ['releases' => [], 'fetched_at' => 0];
-		$res['error'] = 'Could not get the release list from GitHub.';
-		return $res;
+		if (speedtest_mkdir(speedtest_root())) {
+			speedtest_store_atomic_write($path, json_encode($cached + ['failed_at' => time()]));
+		}
+		return $cached + ['error' => $error];
 	}
 	$res = ['releases' => speedtest_parse_releases($body, SPEEDTEST_REPO), 'fetched_at' => $now];
 	if (speedtest_mkdir(speedtest_root())) {

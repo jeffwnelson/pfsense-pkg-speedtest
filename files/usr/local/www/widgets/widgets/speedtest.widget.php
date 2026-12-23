@@ -70,7 +70,7 @@ if (!function_exists('speedtest_widget_json')) {
 	}
 }
 
-// Rows for the heading-icon reload and first render
+// Legacy HTML refresh requests. Current widgets use the JSON status endpoint.
 if ($_REQUEST['ajax'] ?? null) {
 	print(speedtest_widget_rows($_REQUEST['widgetkey'] ?? null, speedtest_status()));
 	exit;
@@ -141,7 +141,7 @@ $is_running = $status['running'] !== null;
 ?>
 		</tbody>
 	</table>
-	<small class="text-muted" id="<?=htmlspecialchars($widgetkey)?>-status"></small>
+	<small role="status" class="text-muted" id="<?=htmlspecialchars($widgetkey)?>-status"></small>
 </div>
 <!-- close the body we're wrapped in and add a configuration-panel -->
 </div><div id="<?=$widget_panel_footer_id?>" class="panel-footer collapse">
@@ -202,6 +202,9 @@ events.push(function(){
 	var inflight = false;
 	var polls = 0;
 	var seen = false;
+	var expired = false;
+	var failures = 0;
+	var idleRequest = null;
 	var MAX_POLLS = 75; // 75 requests at 2 s intervals, skipping ticks while a request is pending
 
 	function setStatus(text, danger) {
@@ -209,7 +212,10 @@ events.push(function(){
 	}
 
 	function swapRows(html) {
-		// keep expanded detail rows open across the refresh
+		// Preserve keyboard focus and expanded rows when the table is replaced.
+		var $focused = $body.find('button:focus');
+		var focusGw = $focused.closest('tr').attr('data-gw');
+		var focusSelector = $focused.hasClass('speedtest-toggle') ? '.speedtest-toggle' : '.speedtest-run';
 		var open = [];
 		$body.find('tr.speedtest-detail').not('.hidden').each(function() {
 			open.push($(this).attr('data-gw'));
@@ -220,8 +226,37 @@ events.push(function(){
 			if (open.indexOf(gw) !== -1) {
 				$(this).removeClass('hidden');
 				$body.find('tr[data-gw]').not('.speedtest-detail').filter(function() { return $(this).attr('data-gw') === gw; })
-					.find('.speedtest-toggle').removeClass('fa-chevron-right').addClass('fa-chevron-down');
+					.find('.speedtest-toggle').attr('aria-expanded', 'true')
+					.find('i').removeClass('fa-chevron-right').addClass('fa-chevron-down');
 			}
+		});
+		if (focusGw) {
+			$body.find('tr.speedtest-row').filter(function() { return $(this).attr('data-gw') === focusGw; })
+				.find(focusSelector).trigger('focus');
+		}
+	}
+
+	// pfSense returns plain text with HTTP 200 when an AJAX session expires.
+	// Request JSON so an expired session or login page cannot replace the rows.
+	function sessionExpired(xhr) {
+		if (!expired && /SESSION_TIMEOUT\s*$/.test(xhr.responseText || '')) {
+			expired = true;
+			stopPolling();
+			stopIdle();
+			$body.find('.speedtest-run').prop('disabled', true)
+				.find('i').removeClass('fa-spinner fa-spin').addClass('fa-play');
+			setStatus(<?=json_encode(gettext('Session expired. Reload the page to sign in.'))?>, true);
+		}
+		return expired;
+	}
+
+	function requestStatus() {
+		return $.ajax({
+			type: "GET",
+			url: url,
+			data: {act: "status", widgetkey: widgetkey},
+			timeout: 10000,
+			dataType: "json"
 		});
 	}
 
@@ -230,26 +265,38 @@ events.push(function(){
 	var IDLE_MS = 60000;
 
 	function refreshRows() {
-		if (timer !== null) {
-			return; // a run is being polled
+		if (expired || timer !== null || idleRequest) {
+			return;
 		}
-		$.get(url, {ajax: "ajax", widgetkey: widgetkey}, function(html) {
-			if (timer === null) { // a run may have started meanwhile
-				swapRows(html);
-				if ($body.find('.fa-spin').length) {
-					startPolling(); // a scheduled run is in progress: let the poll take over
-				}
+		idleRequest = requestStatus();
+		idleRequest.always(function() {
+			idleRequest = null;
+		}).done(function(s) {
+			swapRows(s.rows_html);
+			if (s.running !== null) {
+				startPolling();
+			} else if (failures) {
+				failures = 0;
+				setStatus("", false);
+			}
+		}).fail(function(xhr, reason) {
+			if (reason !== 'abort' && !sessionExpired(xhr)) {
+				setStatus(<?=json_encode(gettext('Could not refresh speedtest results.'))?>, true);
+				failures++;
 			}
 		});
 	}
 
 	function startIdle() {
-		if (idleTimer === null) {
+		if (!expired && idleTimer === null) {
 			idleTimer = setInterval(refreshRows, IDLE_MS);
 		}
 	}
 
 	function stopIdle() {
+		if (idleRequest) {
+			idleRequest.abort();
+		}
 		if (idleTimer !== null) {
 			clearInterval(idleTimer);
 			idleTimer = null;
@@ -266,7 +313,7 @@ events.push(function(){
 
 	// Re-enable Run buttons the server would not have disabled (package Enable is off -> speedtest-off).
 	function enableButtons() {
-		$body.find('a.speedtest-run').not('.speedtest-off').removeClass('disabled')
+		$body.find('.speedtest-run').not('.speedtest-off').removeClass('disabled')
 			.removeAttr('disabled').removeAttr('aria-disabled')
 			.find('i').removeClass('fa-spinner fa-spin').addClass('fa-play');
 	}
@@ -283,13 +330,8 @@ events.push(function(){
 		}
 		inflight = true;
 		polls++;
-		$.ajax({
-			type: "GET",
-			url: url,
-			data: {act: "status", widgetkey: widgetkey},
-			timeout: 10000,
-			dataType: "json"
-		}).done(function(s) {
+		requestStatus().done(function(s) {
+			failures = 0;
 			swapRows(s.rows_html);
 			if (s.running === null) {
 				if (seen || polls >= 3) {
@@ -304,8 +346,16 @@ events.push(function(){
 			}
 		}).always(function() {
 			inflight = false;
-		}).fail(function() {
+		}).fail(function(xhr) {
+			if (sessionExpired(xhr)) {
+				return;
+			}
+			if (++failures < 3) {
+				setStatus(<?=json_encode(gettext('Status unavailable. Retrying…'))?>, true);
+				return;
+			}
 			stopPolling();
+			enableButtons();
 			setStatus(<?=json_encode(gettext('Could not read speedtest status.'))?>, true);
 		});
 	}
@@ -314,25 +364,28 @@ events.push(function(){
 		stopIdle();
 		if (timer === null) {
 			polls = 0;
+			failures = 0;
 			seen = false;
 			timer = setInterval(poll, 2000);
 		}
 	}
 
 	// Run button (rows are replaced on every refresh, so delegate)
-	$body.on('click', 'a.speedtest-run', function(e) {
+	$body.on('click', '.speedtest-run', function(e) {
 		e.preventDefault();
 		var $btn = $(this);
-		if ($btn.attr('disabled')) {
+		if (expired || $btn.prop('disabled')) {
 			return;
 		}
+		stopIdle();
 		var gw = $btn.attr('data-gw');
-		$body.find('a.speedtest-run').addClass('disabled').attr('disabled', 'disabled');
+		$body.find('.speedtest-run').addClass('disabled').attr('disabled', 'disabled');
 		$btn.find('i').removeClass('fa-play').addClass('fa-spinner fa-spin');
 		setStatus("", false);
 
 		$.ajax({
 			type: "POST",
+			timeout: 10000,
 			url: url,
 			data: {act: "start", gateway: gw, widgetkey: widgetkey},
 			dataType: "json"
@@ -340,6 +393,10 @@ events.push(function(){
 			// running.json may lag the spawn; poll() tolerates a few empty states
 			startPolling();
 		}).fail(function(xhr) {
+			if (sessionExpired(xhr)) {
+				return;
+			}
+			startIdle();
 			var r = xhr.responseJSON || {};
 			if (xhr.status === 409 && r.error === "disabled") {
 				setStatus(<?=json_encode(gettext('Speedtests are disabled in Services → Speedtest'))?>, true);
@@ -352,6 +409,7 @@ events.push(function(){
 				poll();
 				return;
 			}
+			enableButtons();
 			setStatus(<?=json_encode(gettext('Could not start test: '))?> + (r.error || xhr.status), true);
 			refreshRows();
 		});
@@ -362,15 +420,21 @@ events.push(function(){
 		var gw = $(this).closest('tr').attr('data-gw');
 		var $detail = $body.find('tr.speedtest-detail').filter(function() { return $(this).attr('data-gw') === gw; });
 		$detail.toggleClass('hidden');
-		$(this).toggleClass('fa-chevron-right fa-chevron-down');
+		$(this).attr('aria-expanded', String(!$detail.hasClass('hidden')))
+			.find('i').toggleClass('fa-chevron-right fa-chevron-down');
 	});
 
 	// Reload icon in the widget heading
-	var $reload = $('<a data-toggle="tooltip" title="' + <?=json_encode(gettext('Reload'))?> + '"><i class="fa-solid fa-rotate"></i></a>');
+	var $reload = $('<button type="button" class="btn btn-link btn-xs" data-toggle="tooltip"><i class="fa-solid fa-rotate" aria-hidden="true"></i></button>')
+		.attr('title', <?=json_encode(gettext('Reload'))?>).attr('aria-label', <?=json_encode(gettext('Reload speedtest results'))?>);
 	$body.closest('.panel').find('.widget-heading-icon').first().prepend($reload);
 	$reload.on('click', function(e) {
 		e.preventDefault();
-		refreshRows();
+		if (expired) {
+			window.location.reload();
+		} else {
+			refreshRows();
+		}
 	});
 
 	// A test may already be in progress when the dashboard loads
