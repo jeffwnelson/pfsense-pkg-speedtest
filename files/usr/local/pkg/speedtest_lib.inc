@@ -129,16 +129,8 @@ function speedtest_build_record(string $gwname, string $ifname, string $addr, ar
 	return $rec;
 }
 
-/*
- * False (mismatch) when the measured external IP equals the address or last
- * known public IP of another gateway. Shared or reassigned IPs can also match.
- * $others: [gwname => ['address' => ?string, 'last_public_ip' => ?string]].
- */
-function speedtest_check_egress(string $external_ip, string $gwname, array $others): bool {
-	return speedtest_egress_match($external_ip, $others) === null;
-}
-
-/* Name of the other gateway whose address or last public IP equals $external_ip, or null. */
+/* Matching another WAN's address or last public IP suggests a routing issue.
+ * Shared or reassigned IPs can also match. Return the gateway name or null. */
 function speedtest_egress_match(string $external_ip, array $others): ?string {
 	foreach ($others as $name => $other) {
 		foreach (['address', 'last_public_ip'] as $key) {
@@ -456,28 +448,6 @@ function speedtest_store_all_latest(string $root, array $gwnames): array {
 	return $out;
 }
 
-/* Up to $limit history records, newest first; undecodable lines are skipped. */
-function speedtest_store_history(string $root, string $gwname, int $limit): array {
-	if (!speedtest_store_safe_name($gwname)) {
-		return [];
-	}
-	$lines = @file("$root/$gwname/history.jsonl", FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-	if ($lines === false) {
-		return [];
-	}
-	$out = [];
-	foreach (array_reverse($lines) as $line) {
-		if (count($out) >= $limit) {
-			break;
-		}
-		$rec = json_decode($line, true);
-		if (is_array($rec)) {
-			$out[] = $rec;
-		}
-	}
-	return $out;
-}
-
 /* [gateway => last trusted public IP (see speedtest_store_write), or null]. */
 function speedtest_store_last_public_ips(string $root, array $gwnames): array {
 	$out = [];
@@ -645,7 +615,9 @@ function speedtest_render_rows(array $gateways, array $results, ?array $running,
 		/* Show the gateway's internal name; its description is the tooltip. */
 		$descr = trim((string)($gw['descr'] ?? ''));
 		$out .= '<td' . ($descr !== '' ? ' title="' . speedtest_h($descr) . '"' : '') . '>'
-			. ($rec !== null ? '<i class="fa-solid fa-chevron-right speedtest-toggle" role="button"></i> ' : '')
+			. ($rec !== null ? '<button type="button" class="btn btn-link btn-xs speedtest-toggle" aria-expanded="false"'
+			    . ' aria-label="' . speedtest_h($tr('Details for')) . ' ' . $gwh . '">'
+			    . '<i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button> ' : '')
 			. $gwh . '</td>';
 		if ($rec === null) {
 			$out .= '<td></td><td></td>';
@@ -666,11 +638,11 @@ function speedtest_render_rows(array $gateways, array $results, ?array $running,
 		$spin = $running_gw === $name;
 		$off = $running !== null || !$enabled;
 		$title = $enabled ? $tr('Run speedtest') : $tr('Speedtests are disabled in Services → Speedtest');
-		$out .= '<td><a class="btn btn-xs btn-default speedtest-run' . ($off ? ' disabled' : '')
+		$out .= '<td><button type="button" class="btn btn-xs btn-default speedtest-run' . ($off ? ' disabled' : '')
 			. ($enabled ? '' : ' speedtest-off') . '"'
 			. ' data-gw="' . $gwh . '"' . ($off ? ' disabled="disabled" aria-disabled="true"' : '')
-			. ' title="' . speedtest_h($title) . '"><i class="fa-solid '
-			. ($spin ? 'fa-spinner fa-spin' : 'fa-play') . '"></i></a></td>';
+			. ' aria-label="' . speedtest_h($title) . ' ' . $gwh . '" title="' . speedtest_h($title) . '">'
+			. '<i aria-hidden="true" class="fa-solid ' . ($spin ? 'fa-spinner fa-spin' : 'fa-play') . '"></i></button></td>';
 		$out .= "</tr>\n";
 
 		if ($rec !== null) {

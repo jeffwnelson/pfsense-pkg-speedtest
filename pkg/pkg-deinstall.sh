@@ -16,9 +16,16 @@ DEINSTALL)
 	;;
 POST-DEINSTALL)
 	/usr/local/bin/php -f /etc/rc.packages pfSense-pkg-speedtest POST-DEINSTALL
-	if [ -n "${PKG_UPGRADE:-}" ] || [ -d /var/run/speedtest/update.lock ]; then
+	if [ -n "${PKG_UPGRADE:-}" ]; then
 		exit 0
 	fi
+	# A crashed updater can leave its directory behind. Only a live
+	# updater needs the forced reinstall/rollback exception.
+	pid=$(cat /var/run/speedtest/update.lock/pid 2>/dev/null || true)
+	case "$pid" in
+		''|0*|*[!0-9]*) ;;
+		*) if kill -0 "$pid" 2>/dev/null; then exit 0; fi ;;
+	esac
 	rm -f /usr/local/libexec/speedtest/ookla-speedtest
 	rm -rf /var/run/speedtest
 	# Results are kept unless the settings page left the removal marker.

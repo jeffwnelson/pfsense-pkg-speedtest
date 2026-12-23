@@ -59,6 +59,10 @@ $r = speedtest_releases(true);
 assert_eq(3, count($r['releases']), 'API error object does not wipe the cache');
 assert_true($r['error'] !== null, 'API error object reported');
 $c = json_decode(file_get_contents("$root/releases.json"), true);
+$n = count($GLOBALS['http_calls']);
+assert_eq($r, speedtest_releases(), 'automatic refresh preserves stale results and error');
+assert_eq($n, count($GLOBALS['http_calls']), 'failed requests are throttled');
+$c['failed_at'] = time() - SPEEDTEST_RELEASES_RETRY_S - 1;
 $c['fetched_at'] = time() - SPEEDTEST_RELEASES_TTL_S - 1;
 file_put_contents("$root/releases.json", json_encode($c));
 $GLOBALS['http'][$api] = $fixture;
@@ -70,6 +74,13 @@ fresh_update('nocache');
 $GLOBALS['http'][$api] = null;
 $r = speedtest_releases();
 assert_eq([[], 0], [$r['releases'], $r['fetched_at']], 'no cache and GitHub down: empty');
+
+assert_eq($r, speedtest_releases(), 'empty cache preserves error during retry delay');
+assert_eq(1, count($GLOBALS['http_calls']), 'no repeated fetch during cold outage');
+$GLOBALS['http'][$api] = $fixture;
+assert_null(speedtest_releases(true)['error'], 'manual refresh bypasses retry delay');
+assert_null(speedtest_releases()['error'], 'successful refresh clears the cached failure');
+assert_eq(2, count($GLOBALS['http_calls']), 'recovery restores normal caching');
 
 /* update check + notice */
 fresh_update('check');

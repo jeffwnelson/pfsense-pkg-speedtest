@@ -42,11 +42,19 @@ sbox
 # The self-updater's forced reinstall/rollback may not set PKG_UPGRADE; its lock must protect data too.
 sbox
 mkdir -p "$tmp/run/update.lock"
+echo $$ >"$tmp/run/update.lock/pid"
 (unset PKG_UPGRADE; sh "$tmp/sbox.sh") || fail "self-update run failed"
 [ -e "$tmp/libexec/ookla-speedtest" ] || fail "self-update removed the Ookla binary"
 [ -d "$tmp/db" ] || fail "self-update wiped the data dir"
 [ -d "$tmp/run/update.lock" ] || fail "self-update removed the runtime dir"
-rm -rf "$tmp/run/update.lock"
+# An interrupted update must not suppress a later real uninstall.
+sh -c 'exit 0' &
+dead=$!
+wait "$dead"
+echo "$dead" >"$tmp/run/update.lock/pid"
+(unset PKG_UPGRADE; sh "$tmp/sbox.sh") || fail "stale lock run failed"
+[ ! -e "$tmp/libexec/ookla-speedtest" ] && [ ! -d "$tmp/db" ] && [ ! -d "$tmp/run" ] ||
+	fail "dead updater prevented uninstall cleanup"
 
 sbox
 (unset PKG_UPGRADE; sh "$tmp/sbox.sh") || fail "deinstall run failed"

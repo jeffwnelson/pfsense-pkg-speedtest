@@ -213,6 +213,16 @@ assert_eq(1, $GLOBALS['stub_configure_cron'], 'reconcile_installs: configure_cro
 assert_eq(['/usr/bin/other', SCHED . 'METRO_GW', SCHED . 'QUANTUM_GW'], $cmds, 'reconcile_installs: foreign kept, two installed');
 assert_eq(['7', '3'], [$GLOBALS['stub_config']['cron']['item'][2]['minute'], $GLOBALS['stub_config']['cron']['item'][2]['hour']], 'reconcile_installs: spec');
 
+/* pkg.php removes the row before invoking the package's delete hook. */
+$xml = file_get_contents("$base/files/usr/local/pkg/speedtestgateways.xml");
+preg_match('~<custom_delete_php_command><!\[CDATA\[(.*?)\]\]></custom_delete_php_command>~s', $xml, $hook);
+assert_eq('speedtest_resync();', trim($hook[1] ?? ''), 'gateway delete invokes resync');
+unset($GLOBALS['stub_config']['installedpackages']['speedtestgateways']['config'][0]);
+speedtest_resync();
+$items = $GLOBALS['stub_config']['cron']['item'];
+assert_eq(['/usr/bin/other', SCHED . 'QUANTUM_GW'], array_column($items, 'command'), 'delete removes only the deleted gateway job');
+assert_eq('0', $items[1]['minute'], 'remaining scheduled gateway takes first slot');
+
 fresh('cron_stale', $fake);
 set_intervals(['METRO_GW' => 60]);
 cron_reset([cron_item('METRO_GW'), cron_item('GONE_GW', '14'), cron_item('METRO_GW_BACKUP', '21')]);

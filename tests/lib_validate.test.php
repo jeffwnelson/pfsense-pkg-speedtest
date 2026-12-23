@@ -7,11 +7,10 @@ require __DIR__ . '/assert.inc';
 require __DIR__ . '/../files/usr/local/pkg/speedtest_lib.inc';
 
 $others=['QUANTUM_GW'=>['address'=>'198.51.100.214','last_public_ip'=>'198.51.100.214'],'STARLINK_DHCP'=>['address'=>null,'last_public_ip'=>'203.0.113.9']];
-assert_true(speedtest_check_egress('203.0.113.45','METRONET_GW',$others),'own ip ok');
-assert_true(!speedtest_check_egress('198.51.100.214','METRONET_GW',$others),'other wan ip = mismatch');
-assert_true(!speedtest_check_egress('203.0.113.9','METRONET_GW',$others),'other last public ip = mismatch');
-assert_true(speedtest_check_egress('100.72.3.4','STARLINK_DHCP',['METRONET_GW'=>['address'=>'203.0.113.45','last_public_ip'=>null]]),'cgnat starlink ok');
-assert_true(speedtest_check_egress('203.0.113.45','METRONET_GW',['X'=>['address'=>'','last_public_ip'=>null]]),'empty other values ignored');
+assert_null(speedtest_egress_match('203.0.113.45', $others), 'own IP does not match');
+assert_eq('QUANTUM_GW', speedtest_egress_match('198.51.100.214', $others), 'other WAN address matches');
+assert_null(speedtest_egress_match('100.72.3.4', ['METRONET_GW'=>['address'=>'203.0.113.45','last_public_ip'=>null]]), 'CGNAT address allowed');
+assert_null(speedtest_egress_match('203.0.113.45', ['X'=>['address'=>'','last_public_ip'=>null]]), 'empty other values ignored');
 $rec=['state'=>'pass','external_ip'=>'198.51.100.214','error'=>null]; $a=speedtest_apply_egress($rec,$others);
 assert_eq('egress_mismatch', $a['state'],'apply'); assert_eq('public IP matches QUANTUM_GW (198.51.100.214)', $a['error'],'egress error names the other gateway');
 assert_eq('STARLINK_DHCP', speedtest_egress_match('203.0.113.9',$others),'egress match name'); assert_null(speedtest_egress_match('1.1.1.1',$others),'no egress match');
