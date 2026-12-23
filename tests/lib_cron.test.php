@@ -7,7 +7,7 @@ require __DIR__ . '/assert.inc';
 require __DIR__ . '/../files/usr/local/pkg/speedtest_lib.inc';
 
 assert_eq([0, 60, 180, 360, 720, 1440], SPEEDTEST_INTERVALS, 'intervals');
-assert_eq([0 => 'Off', 60 => 'Every hour', 180 => 'Every 3 hours', 360 => 'Every 6 hours', 720 => 'Every 12 hours', 1440 => 'Daily (03:00)'], speedtest_interval_options(), 'options');
+assert_eq([0 => 'Off', 60 => 'Every hour', 180 => 'Every 3 hours', 360 => 'Every 6 hours', 720 => 'Every 12 hours', 1440 => 'Daily (03:00 hour)'], speedtest_interval_options(), 'options');
 
 /* cron_spec_stagger */
 assert_eq(['minute' => '0', 'hour' => '*'], speedtest_cron_spec(60, 0), 'hourly idx0');

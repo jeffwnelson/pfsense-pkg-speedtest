@@ -13,8 +13,10 @@ require_once __DIR__ . '/../files/usr/local/pkg/speedtest.inc';
 function glue_fixture(string $root, string $run_dir, string $bin): void {
 	$GLOBALS['speedtest_test_paths'] = [
 		'root' => $root,
+		'ram_root' => $root . '-ram',
 		'run_dir' => $run_dir,
 		'bin' => $bin,
+		'php' => PHP_BINARY,
 		'libexec' => __DIR__ . '/../files/usr/local/libexec/speedtest',
 	];
 	$GLOBALS['stub_config'] = ['installedpackages' => [

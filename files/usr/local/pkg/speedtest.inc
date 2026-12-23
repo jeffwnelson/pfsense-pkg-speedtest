@@ -22,19 +22,24 @@ const SPEEDTEST_DEFAULT_RETENTION = 500;
 
 /*
  * Paths below can be redirected by tests through $GLOBALS['speedtest_test_paths']
- * (keys root, run_dir, libexec, bin); production never sets it.
+ * (keys root, ram_root, run_dir, libexec, bin, php); production never sets it.
  */
 function speedtest_path(string $key, string $default): string {
 	return (string)($GLOBALS['speedtest_test_paths'][$key] ?? $default);
 }
 
-/* Data directory; RAM-disk /var is not persistent, so keep data on disk. */
+/* In order: persistent /var, then the on-disk alternative for RAM disk systems. */
+function speedtest_storage_roots(): array {
+	return [
+		speedtest_path('root', '/var/db/speedtest'),
+		speedtest_path('ram_root', '/usr/local/share/pfSense-pkg-speedtest/db'),
+	];
+}
+
 function speedtest_root(): string {
 	/* pfSense stores "Use RAM Disks" as system/use_mfs_tmpvar; use_mfs_var is the older spelling. */
-	if (config_path_enabled('system', 'use_mfs_tmpvar') || config_path_enabled('system', 'use_mfs_var')) {
-		return speedtest_path('root', '/usr/local/share/pfSense-pkg-speedtest/db');
-	}
-	return speedtest_path('root', '/var/db/speedtest');
+	$ram = config_path_enabled('system', 'use_mfs_tmpvar') || config_path_enabled('system', 'use_mfs_var');
+	return speedtest_storage_roots()[$ram ? 1 : 0];
 }
 
 /* Runtime state (lock, running.json, runner inputs and temp output); cleared by reboots. */
@@ -125,18 +130,31 @@ function speedtest_running(string $run_dir): ?array {
 	return is_array($data) ? $data : null;
 }
 
-/* A lock is stale when old, or when the recorded runner pid is gone. */
+/*
+ * Never unlink the guard. Start and status take it briefly to change the
+ * reservation. The detached launcher holds it for the entire shell run.
+ */
+function speedtest_try_guard(string $run_dir) {
+	$guard = @fopen("$run_dir/guard", 'c+e');
+	if (!$guard) {
+		return null;
+	}
+	if (!flock($guard, LOCK_EX | LOCK_NB, $busy)) {
+		return $busy ? false : null;
+	}
+	clearstatcache();
+	return $guard;
+}
+
+/* Only an abandoned reservation expires by age. Respect a live shell PID. */
 function speedtest_lock_is_stale(string $run_dir): bool {
 	$mtime = @filemtime("$run_dir/lock");
 	if ($mtime === false) {
 		return false;
 	}
-	if (time() - $mtime > SPEEDTEST_LOCK_STALE_S) {
-		return true;
-	}
 	$run = speedtest_running($run_dir);
 	$pid = (int)($run['pid'] ?? 0);
-	return $pid > 0 && !speedtest_pid_alive($pid);
+	return $pid > 0 ? !speedtest_pid_alive($pid) : time() - $mtime > SPEEDTEST_LOCK_STALE_S;
 }
 
 /* Signal-0 probe. EPERM still means the process exists; kill(1) if ext/posix is absent. */
@@ -200,7 +218,11 @@ function speedtest_start(string $gwname, string $trigger = 'manual'): array {
 	if (!speedtest_mkdir($root) || !speedtest_mkdir($run_dir)) {
 		return ['ok' => false, 'error' => 'start failed', 'gateway' => null];
 	}
-	if (!speedtest_acquire_lock($run_dir, $gwname)) {
+	$guard = speedtest_try_guard($run_dir);
+	if ($guard === null) {
+		return ['ok' => false, 'error' => 'start failed', 'gateway' => null];
+	}
+	if (!$guard || !speedtest_acquire_lock($run_dir, $gwname)) {
 		$run = speedtest_running($run_dir);
 		$gw = $run['gateway'] ?? (trim((string)@file_get_contents("$run_dir/lock")) ?: null);
 		return ['ok' => false, 'error' => 'busy', 'gateway' => $gw];
@@ -208,7 +230,9 @@ function speedtest_start(string $gwname, string $trigger = 'manual'): array {
 
 	/* From here any failure must release the lock, or starts report busy for 180 s. */
 	try {
-		if (speedtest_spawn($root, $run_dir, $gwname, $gateways, $trigger)) {
+		$token = bin2hex(random_bytes(16));
+		if (ftruncate($guard, 0) && fwrite($guard, $token) === strlen($token) && fflush($guard)
+		    && speedtest_spawn($root, $run_dir, $gwname, $gateways, $token, $trigger)) {
 			return ['ok' => true];
 		}
 	} catch (Throwable $e) {
@@ -220,9 +244,9 @@ function speedtest_start(string $gwname, string $trigger = 'manual'): array {
 
 /*
  * Write the runner inputs to <run_dir> and spawn it detached. False if inputs
- * could not be written. Argument order must match run.sh's usage line.
+ * could not be written. After the token, arguments follow run.sh order.
  */
-function speedtest_spawn(string $root, string $run_dir, string $gwname, array $gateways, string $trigger = 'manual'): bool {
+function speedtest_spawn(string $root, string $run_dir, string $gwname, array $gateways, string $token, string $trigger = 'manual'): bool {
 	$settings = speedtest_settings();
 	$cfg = $settings['rows'][$gwname];
 	$cfg['trigger'] = $trigger === 'scheduled' ? 'scheduled' : 'manual';
@@ -240,10 +264,11 @@ function speedtest_spawn(string $root, string $run_dir, string $gwname, array $g
 
 	$gw = $gateways[$gwname];
 	$args = [
-		speedtest_libexec() . '/run.sh', $gwname, $gw['ifname'], (string)($gw['address'] ?? ''),
+		speedtest_libexec() . '/launch.php', $token, $gwname, $gw['ifname'], (string)($gw['address'] ?? ''),
 		(string)($cfg['server_id'] ?? 0), $root, $run_dir, speedtest_bin(), (string)$settings['retention'],
 	];
-	mwexec_bg('/bin/sh ' . implode(' ', array_map('escapeshellarg', $args)));
+	$php = speedtest_path('php', '/usr/local/bin/php');
+	mwexec_bg(escapeshellarg($php) . ' -f ' . implode(' ', array_map('escapeshellarg', $args)));
 	return true;
 }
 
@@ -255,9 +280,12 @@ function speedtest_spawn(string $root, string $run_dir, string $gwname, array $g
 function speedtest_status(): array {
 	$root = speedtest_root();
 	$run_dir = speedtest_run_dir();
-	if (speedtest_lock_is_stale($run_dir)) {
+	$guard = speedtest_try_guard($run_dir);
+	if ($guard && speedtest_lock_is_stale($run_dir)) {
 		speedtest_clear_lock($run_dir);
 	}
+	unset($guard);
+	clearstatcache();
 	$running = null;
 	$lock_mtime = @filemtime("$run_dir/lock");
 	if ($lock_mtime !== false) {
@@ -386,14 +414,17 @@ function speedtest_validate_gateway_row(array $post, &$input_errors, $id = null)
 	}
 }
 
-const SPEEDTEST_SCHEDULED_SCRIPT = '/usr/local/libexec/speedtest/scheduled.php';
 /* Daily check for a newer package release (posts a pfSense notice; never installs). */
 const SPEEDTEST_UPDATE_CHECK_CMD = '/usr/local/bin/pfsense-speedtest check --cron';
 const SPEEDTEST_UPDATE_CHECK_SPEC = ['minute' => '41', 'hour' => '4'];
 
 /* True for cron items this package owns. */
 function speedtest_is_own_cron(string $cmd): bool {
-	return strpos($cmd, SPEEDTEST_SCHEDULED_SCRIPT) !== false || $cmd === SPEEDTEST_UPDATE_CHECK_CMD;
+	if ($cmd === SPEEDTEST_UPDATE_CHECK_CMD) {
+		return true;
+	}
+	$prefix = speedtest_cron_command('');
+	return str_starts_with($cmd, $prefix) && speedtest_cron_gateway_valid(substr($cmd, strlen($prefix)));
 }
 
 /*
@@ -410,7 +441,7 @@ function speedtest_apply_cron(array $desired, string $desc): void {
 	$seen = [];
 	foreach ($before as $item) {
 		$cmd = (string)($item['command'] ?? '');
-		if (!speedtest_is_own_cron($cmd)) {
+		if (($item['who'] ?? '') !== 'root' || !speedtest_is_own_cron($cmd)) {
 			$after[] = $item;
 		} elseif (isset($desired[$cmd]) && !isset($seen[$cmd])) {
 			$seen[$cmd] = true;
@@ -448,24 +479,27 @@ function speedtest_remove_all_cron_jobs(): void {
 	speedtest_apply_cron([], 'speedtest: cron removed');
 }
 
-/* Ensure the data dir exists, mirror remove_on_deinstall into its marker file, and sync cron. */
+/* Sync cron and removal markers in both stores after RAM disk changes. */
 function speedtest_resync(): void {
 	speedtest_reconcile_cron();
 	$root = speedtest_root();
 	if (!is_dir($root)) {
 		@mkdir($root, 0755, true);
 	}
-	$marker = "$root/.remove-on-deinstall";
-	if (config_get_path('installedpackages/speedtest/config/0/remove_on_deinstall') === 'on') {
-		@touch($marker);
-	} else {
-		@unlink($marker);
+	$remove = config_get_path('installedpackages/speedtest/config/0/remove_on_deinstall') === 'on';
+	foreach (speedtest_storage_roots() as $dir) {
+		if (!is_dir($dir)) {
+			continue;
+		}
+		$marker = "$dir/.remove-on-deinstall";
+		if ($remove ? !@touch($marker) : (is_file($marker) && !@unlink($marker))) {
+			log_error("speedtest: failed to update uninstall marker in $dir");
+		}
 	}
 }
 
 /*
- * Entry point for scheduled.php (cron). Returns the process exit code: always
- * 0, so cron never mails; skips are logged. Prints nothing.
+ * scheduled.php logs skips and returns 0 without writing to stdout.
  */
 function speedtest_scheduled_main(array $argv): int {
 	$gw = (string)($argv[1] ?? '');

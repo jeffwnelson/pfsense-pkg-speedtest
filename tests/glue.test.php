@@ -70,16 +70,17 @@ assert_eq(['advertised_down' => 2000, 'advertised_up' => null, 'threshold_pct' =
 assert_true(!file_exists("$root/others.json") && !file_exists("$root/lock"), 'no runtime files in the persistent root');
 assert_eq(1, count($GLOBALS['stub_mwexec_bg']), 'one command spawned');
 $cmd = $GLOBALS['stub_mwexec_bg'][0];
-assert_true(strpos($cmd, '/bin/sh ') === 0, 'spawned via /bin/sh');
 $args = split_cmd($cmd);
+assert_eq(PHP_BINARY, array_shift($args), 'launcher uses CLI PHP');
+assert_eq("$base/files/usr/local/libexec/speedtest/launch.php", realpath(array_shift($args)), 'launcher path');
+assert_eq(file_get_contents("$run_dir/guard"), array_shift($args), 'reservation token');
 preg_match('/^# Usage: run\.sh (.*)$/m', file_get_contents("$base/files/usr/local/libexec/speedtest/run.sh"), $m);
 $names = array_map(function ($w) {
 	return trim($w, '<>');
 }, preg_split('/\s+/', trim($m[1])));
 assert_eq(['gwname', 'ifname', 'addr', 'server_id|0', 'root', 'run_dir', 'bin', 'cap'], $names, 'run.sh usage line');
-assert_eq(count($names) + 1, count($args), 'argument count matches run.sh');
-$byname = array_combine($names, array_slice($args, 1));
-assert_eq("$base/files/usr/local/libexec/speedtest/run.sh", realpath($args[0]), 'run.sh path');
+assert_eq(count($names), count($args), 'argument count matches run.sh');
+$byname = array_combine($names, $args);
 assert_eq(['gwname' => 'METRO_GW', 'ifname' => 'ixl5', 'addr' => '203.0.113.45', 'server_id|0' => '1234',
 	'root' => $root, 'run_dir' => $run_dir, 'bin' => $fake, 'cap' => '500'], $byname, 'positional args line up with run.sh');
 
@@ -95,7 +96,22 @@ $st = speedtest_status();
 assert_null($st['running'], 'not running after the runner finished');
 assert_eq('pass', $st['results']['METRO_GW']['state'] ?? null, 'result recorded');
 assert_eq("203.0.113.45\n", @file_get_contents("$root/METRO_GW/last_public_ip"), 'last_public_ip stored for a trusted run');
-assert_eq([], array_values(array_diff(scandir($run_dir), ['.', '..', 'others.json', 'gwcfg.json'])), 'run dir clean');
+assert_eq([], array_values(array_diff(scandir($run_dir), ['.', '..', 'guard', 'others.json', 'gwcfg.json'])), 'run dir clean');
+
+/* Check the real launcher while its shell child is still running. */
+[$root, $run_dir] = fresh('concurrent', $fake);
+assert_true(speedtest_start('METRO_GW')['ok'], 'reserve first run');
+putenv('FAKE_DELAY=1');
+$proc = proc_open($GLOBALS['stub_mwexec_bg'][0], [], $pipes);
+putenv('FAKE_DELAY');
+for ($i = 0; $i < 200 && !speedtest_running($run_dir); $i++) {
+	usleep(10000);
+}
+assert_true(speedtest_running($run_dir) !== null, 'shell runner published status');
+assert_true(speedtest_try_guard($run_dir) === false, 'launcher holds guard throughout run');
+assert_eq('busy', speedtest_start('QUANTUM_GW')['error'] ?? null, 'second run rejected');
+assert_eq(0, proc_close($proc), 'first run completed');
+assert_null(speedtest_status()['running'], 'guard released at completion');
 
 /* start_when_locked: a live runner holds the lock */
 [$root, $run_dir] = fresh('locked', $fake);
@@ -127,7 +143,19 @@ mkdir($run_dir, 0755, true);
 file_put_contents("$run_dir/lock", 'QUANTUM_GW');
 file_put_contents("$run_dir/running.json", json_encode(['gateway' => 'QUANTUM_GW', 'pid' => getmypid()]));
 touch("$run_dir/lock", time() - 600);
-assert_eq(['ok' => true], speedtest_start('METRO_GW'), 'stale_lock_recovered (old mtime + dead pid) -> start ok');
+assert_eq('busy', speedtest_start('METRO_GW')['error'], 'old lock with live pid stays busy');
+unlink("$run_dir/running.json");
+$held = speedtest_try_guard($run_dir);
+assert_eq('busy', speedtest_start('METRO_GW')['error'], 'held guard prevents stale takeover');
+assert_eq('QUANTUM_GW', speedtest_status()['running']['gateway'], 'poll cannot clear held reservation');
+fclose($held);
+assert_eq(['ok' => true], speedtest_start('METRO_GW'), 'expired reservation reclaimed');
+$delayed = $GLOBALS['stub_mwexec_bg'][0];
+touch("$run_dir/lock", time() - 600);
+assert_eq(['ok' => true], speedtest_start('QUANTUM_GW'), 'second reservation after timeout');
+exec($delayed, $out, $rc);
+assert_true($rc !== 0, 'delayed launcher rejected');
+assert_eq('QUANTUM_GW', file_get_contents("$run_dir/lock"), 'replacement lock preserved');
 
 /* speedtest_status clears a stale lock instead of reporting running forever */
 [$root, $run_dir] = fresh('status_stale', $fake);
@@ -148,7 +176,7 @@ assert_null(speedtest_status()['running'], 'fresh lock with dead pid: status not
 
 /* RAM disks: both config keys move the store off /var */
 fresh('ramdisk', $fake);
-unset($GLOBALS['speedtest_test_paths']['root']);
+unset($GLOBALS['speedtest_test_paths']['root'], $GLOBALS['speedtest_test_paths']['ram_root']);
 assert_eq('/var/db/speedtest', speedtest_root(), 'default root');
 foreach (['use_mfs_tmpvar', 'use_mfs_var'] as $k) {
 	$GLOBALS['stub_config']['system'] = [$k => ''];
@@ -193,6 +221,17 @@ $cmds = array_column($GLOBALS['stub_config']['cron']['item'], 'command');
 assert_true(in_array(SCHED . 'METRO_GW', $cmds, true) && count($cmds) === 1, 'reconcile_removes_stale: only METRO_GW remains');
 assert_eq(1, count($GLOBALS['stub_write_config']), 'reconcile_removes_stale: one write');
 
+$foreign = [
+	['who' => 'root', 'command' => 'nice ' . SCHED . 'X'],
+	['who' => 'root', 'command' => SCHED . 'X > /tmp/job.log'],
+	['who' => 'root', 'command' => SCHED . "X\n"],
+	['who' => 'other', 'command' => SCHED . 'X'],
+	['who' => 'other', 'command' => SPEEDTEST_UPDATE_CHECK_CMD],
+];
+cron_reset(array_merge($foreign, [cron_item('X')]));
+speedtest_remove_all_cron_jobs();
+assert_eq($foreign, $GLOBALS['stub_config']['cron']['item'], 'only exact root commands removed');
+
 fresh('cron_disabled', $fake);
 set_intervals(['METRO_GW' => 60, 'QUANTUM_GW' => 60]);
 $GLOBALS['stub_config']['installedpackages']['speedtest']['config'][0]['enable'] = '';
@@ -222,6 +261,16 @@ speedtest_resync();
 assert_eq([SCHED . 'METRO_GW'], array_column($GLOBALS['stub_config']['cron']['item'], 'command'), 'resync: installs job for scheduled row');
 assert_eq(60, speedtest_row_interval('60'), 'interval parse');
 assert_eq(0, speedtest_row_interval('77'), 'interval invalid -> 0');
+
+[$root] = fresh('markers', $fake);
+mkdir("$root-ram", 0755, true);
+$GLOBALS['stub_config']['installedpackages']['speedtest']['config'][0]['remove_on_deinstall'] = 'on';
+speedtest_resync();
+assert_true(is_file("$root/.remove-on-deinstall") && is_file("$root-ram/.remove-on-deinstall"), 'both stores marked');
+$GLOBALS['stub_config']['system'] = ['use_mfs_tmpvar' => ''];
+unset($GLOBALS['stub_config']['installedpackages']['speedtest']['config'][0]['remove_on_deinstall']);
+speedtest_resync();
+assert_true(!is_file("$root/.remove-on-deinstall") && !is_file("$root-ram/.remove-on-deinstall"), 'clear old markers after switching stores');
 
 fresh('cron_prefix', $fake);
 $GLOBALS['stub_config']['installedpackages']['speedtestgateways']['config'] = [

@@ -22,9 +22,11 @@ POST-DEINSTALL)
 	rm -f /usr/local/libexec/speedtest/ookla-speedtest
 	rm -rf /var/run/speedtest
 	# Results are kept unless the settings page left the removal marker.
-	if [ -e /var/db/speedtest/.remove-on-deinstall ]; then
-		rm -rf /var/db/speedtest
-	fi
+	for db in /var/db/speedtest /usr/local/share/pfSense-pkg-speedtest/db; do
+		if [ -f "$db/.remove-on-deinstall" ]; then
+			rm -rf "$db"
+		fi
+	done
 	;;
 esac
 exit 0

@@ -2,7 +2,7 @@
 # Copyright 2026 Jeff Nelson
 # Licensed under the Apache License, Version 2.0.
 #
-# Network test: downloads the real Ookla pkg once. SPEEDTEST_OFFLINE=1 skips.
+# Network test: downloads the real Ookla package for each checksum case. SPEEDTEST_OFFLINE=1 skips.
 set -eu
 if [ "${SPEEDTEST_OFFLINE:-}" = 1 ]; then
 	echo "skipped (offline)"
@@ -31,7 +31,7 @@ rc=0
 out=$(sh "$installer" "$manifest" 16 "$tmp/speedtest") || rc=$?
 [ "$rc" -eq 0 ] || fail "exit $rc: $out"
 [ -f "$tmp/speedtest" ] || fail "dest missing"
-[ ! -e "$tmp/speedtest.tmp" ] || fail "tmp file left behind"
+[ -z "$(find "$tmp" -name '*.install.*')" ] || fail "tmp file left behind"
 want=$(sed -n 's/.*"freebsd_major":13.*"bin_sha256":"\([0-9a-f]*\)".*/\1/p' "$manifest")
 [ -n "$want" ] || fail "could not read bin_sha256 from manifest"
 [ "$(sha "$tmp/speedtest")" = "$want" ] || fail "binary sha mismatch"
@@ -56,5 +56,5 @@ rc=0
 sh "$installer" "$tmp/bad-bin.json" 16 "$tmp/bad2" >/dev/null 2>&1 || rc=$?
 [ "$rc" -eq 3 ] || fail "tampered bin exit $rc, want 3"
 [ ! -e "$tmp/bad2" ] || fail "dest exists after bin checksum failure"
-[ ! -e "$tmp/bad2.tmp" ] || fail "tmp left after bin checksum failure"
+[ -z "$(find "$tmp" -name '*.install.*')" ] || fail "tmp left after bin checksum failure"
 echo ok

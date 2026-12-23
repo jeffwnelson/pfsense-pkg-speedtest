@@ -53,18 +53,22 @@ function speedtest_pct(float $mbps, ?int $adv): ?int {
  * between; measured: nothing advertised.
  */
 function speedtest_compute_state(float $down_mbps, float $up_mbps, ?int $adv_down, ?int $adv_up, int $threshold_pct): string {
-	$pcts = array_filter([
-		speedtest_pct($down_mbps, $adv_down),
-		speedtest_pct($up_mbps, $adv_up),
-	], function ($p) { return $p !== null; });
-	if (!$pcts) {
-		return 'measured';
+	/* Compare before rounding percentages for display. */
+	$state = 'measured';
+	foreach ([[$down_mbps, $adv_down], [$up_mbps, $adv_up]] as [$speed, $advertised]) {
+		if ($advertised === null || $advertised <= 0) {
+			continue;
+		}
+		if ($speed < $advertised / 2) {
+			return 'fail';
+		}
+		if ($speed < $advertised * $threshold_pct / 100) {
+			$state = 'warn';
+		} elseif ($state === 'measured') {
+			$state = 'pass';
+		}
 	}
-	$lowest = min($pcts);
-	if ($lowest < 50) {
-		return 'fail';
-	}
-	return $lowest >= $threshold_pct ? 'pass' : 'warn';
+	return $state;
 }
 
 /*
@@ -127,7 +131,7 @@ function speedtest_build_record(string $gwname, string $ifname, string $addr, ar
 
 /*
  * False (mismatch) when the measured external IP equals the address or last
- * known public IP of any other gateway, i.e. the test left via the wrong WAN.
+ * known public IP of another gateway. Shared or reassigned IPs can also match.
  * $others: [gwname => ['address' => ?string, 'last_public_ip' => ?string]].
  */
 function speedtest_check_egress(string $external_ip, string $gwname, array $others): bool {
@@ -147,7 +151,7 @@ function speedtest_egress_match(string $external_ip, array $others): ?string {
 	return null;
 }
 
-/* Mark a record egress_mismatch unless it already errored or has no IP. */
+/* Flag a successful result only when its public IP matches another gateway. */
 function speedtest_apply_egress(array $record, array $others): array {
 	$ip = $record['external_ip'] ?? null;
 	if (($record['state'] ?? null) === 'error' || $ip === null || $ip === '') {
@@ -156,7 +160,7 @@ function speedtest_apply_egress(array $record, array $others): array {
 	$other = speedtest_egress_match((string)$ip, $others);
 	if ($other !== null) {
 		$record['state'] = 'egress_mismatch';
-		$record['error'] = "egress via {$other} ({$ip})";
+		$record['error'] = "public IP matches {$other} ({$ip})";
 	}
 	return $record;
 }
@@ -182,7 +186,7 @@ const SPEEDTEST_INTERVALS = [0, 60, 180, 360, 720, 1440];
 /* [minutes => label] for the schedule select. */
 function speedtest_interval_options(): array {
 	return [0 => 'Off', 60 => 'Every hour', 180 => 'Every 3 hours', 360 => 'Every 6 hours',
-	    720 => 'Every 12 hours', 1440 => 'Daily (03:00)'];
+	    720 => 'Every 12 hours', 1440 => 'Daily (03:00 hour)'];
 }
 
 /* Cron minute/hour for an interval; $index staggers jobs by 7 minutes. Null when off/invalid. */
@@ -198,13 +202,17 @@ function speedtest_cron_command(string $gwname): string {
 	return '/usr/local/bin/php -f /usr/local/libexec/speedtest/scheduled.php ' . $gwname;
 }
 
+function speedtest_cron_gateway_valid(string $name): bool {
+	return preg_match('/^[A-Za-z0-9_.-]{1,64}$/D', $name) === 1;
+}
+
 /* [command => ['minute','hour']] for rows with interval > 0, in row order. */
 function speedtest_desired_cron_jobs(array $rows): array {
 	$jobs = [];
 	$index = 0;
 	foreach ($rows as $gw => $row) {
 		/* Sink guard: the name goes into a shell command line unescaped. */
-		if (!preg_match('/^[A-Za-z0-9_.-]{1,64}$/', (string)$gw)) {
+		if (!speedtest_cron_gateway_valid((string)$gw)) {
 			continue;
 		}
 		$spec = speedtest_cron_spec((int)($row['interval'] ?? 0), $index);
@@ -302,7 +310,8 @@ function speedtest_store_safe_name(string $gwname): bool {
 /* Write $data to $path atomically (temp file in the same dir, then rename). */
 function speedtest_store_atomic_write(string $path, string $data): bool {
 	$tmp = $path . '.tmp.' . getmypid();
-	if (@file_put_contents($tmp, $data) === false) {
+	if (@file_put_contents($tmp, $data) !== strlen($data)) {
+		@unlink($tmp);
 		return false;
 	}
 	@chmod($tmp, 0644);
@@ -336,9 +345,76 @@ function speedtest_store_trusts_ip(array $record): bool {
 }
 
 /*
+ * The runner serializes writes. Cache the count with the byte length so a
+ * missing cache, older history or interrupted append triggers a recount.
+ * Once full, stream the retained lines to a replacement file before renaming.
+ */
+function speedtest_append_history(string $path, string $line, int $cap): bool {
+	if ($cap < 1) {
+		return false;
+	}
+	$fp = @fopen($path, 'a+b');
+	if (!$fp) {
+		return false;
+	}
+	$tmp = $path . '.tmp.' . getmypid();
+	try {
+		$size = fstat($fp)['size'];
+		$cache = json_decode((string)@file_get_contents("$path.count"), true);
+		$count = $cache['count'] ?? null;
+		if (($cache['size'] ?? null) !== $size || !is_int($count) || $count < 0) {
+			$count = 0;
+			rewind($fp);
+			while (($row = fgets($fp)) !== false) {
+				$count++;
+				if (!str_ends_with($row, "\n")) {
+					/* Isolate a partial last line from the new record. */
+					$line = "\n" . $line;
+				}
+			}
+			if (!feof($fp)) {
+				return false;
+			}
+		}
+		if ($count < $cap) {
+			if (fwrite($fp, $line) !== strlen($line) || !fflush($fp)) {
+				return false;
+			}
+		} else {
+			rewind($fp);
+			while ($count >= $cap) {
+				if (fgets($fp) === false) {
+					return false;
+				}
+				$count--;
+			}
+			$size -= ftell($fp);
+			if ($size === 0) {
+				$line = ltrim($line, "\n");
+			}
+			$out = @fopen($tmp, 'wb');
+			if (!$out) {
+				return false;
+			}
+			$ok = stream_copy_to_stream($fp, $out) === $size
+			    && fwrite($out, $line) === strlen($line) && fflush($out);
+			if (!fclose($out) || !$ok || !@rename($tmp, $path)) {
+				@unlink($tmp);
+				return false;
+			}
+		}
+		/* The index is optional. A failed write just costs a recount. */
+		speedtest_store_atomic_write("$path.count", json_encode(['size' => $size + strlen($line), 'count' => $count + 1]));
+		return true;
+	} finally {
+		fclose($fp);
+	}
+}
+
+/*
  * Persist a record as latest.json and append it to the capped history.jsonl.
- * <gw>/last_public_ip is updated only from runs whose egress was trusted, so a
- * misrouted or failed run cannot poison the next egress check.
+ * Errors and detected mismatches leave last_public_ip unchanged. A previously
+ * unseen public IP can still be attributed to the wrong WAN.
  */
 function speedtest_store_write(string $root, array $record, int $cap): bool {
 	$gw = (string)($record['gateway'] ?? '');
@@ -353,19 +429,9 @@ function speedtest_store_write(string $root, array $record, int $cap): bool {
 	if (!speedtest_store_atomic_write("$dir/latest.json", $line . "\n")) {
 		return false;
 	}
-	if (speedtest_store_trusts_ip($record)) {
-		speedtest_store_atomic_write("$dir/last_public_ip", $record['external_ip'] . "\n");
-	}
-
-	$hist = "$dir/history.jsonl";
-	file_put_contents($hist, $line . "\n", FILE_APPEND | LOCK_EX);
-	chmod($hist, 0644);
-	$lines = file($hist, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-	if ($lines !== false && count($lines) > $cap) {
-		$lines = array_slice($lines, -$cap);
-		speedtest_store_atomic_write($hist, implode("\n", $lines) . "\n");
-	}
-	return true;
+	$ip_ok = !speedtest_store_trusts_ip($record)
+	    || speedtest_store_atomic_write("$dir/last_public_ip", $record['external_ip'] . "\n");
+	return speedtest_append_history("$dir/history.jsonl", $line . "\n", $cap) && $ip_ok;
 }
 
 /* Most recent record for a gateway, or null if missing/undecodable. */

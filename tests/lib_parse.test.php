@@ -18,6 +18,10 @@ assert_eq('warn', speedtest_compute_state(1500, 1922, 2000, 2000, 80), 'warn 75%
 assert_eq('fail', speedtest_compute_state(1984, 326, 2000, 2000, 80), 'fail 16% up');
 assert_eq('measured', speedtest_compute_state(120, 15, null, null, 80), 'measured');
 assert_eq('pass', speedtest_compute_state(1333, 1282, 1000, 1000, 80), 'over 100% is pass');
+assert_eq('warn', speedtest_compute_state(79.6, 100, 100, 100, 80), 'rounded 80 is below 80');
+assert_eq('fail', speedtest_compute_state(100, 49.9, 100, 100, 80), 'rounded 50 is below 50');
+assert_eq('pass', speedtest_compute_state(80, 0, 100, null, 80), 'exact pass boundary');
+assert_eq('warn', speedtest_compute_state(50, 0, 100, null, 80), 'exact warn boundary');
 assert_eq(99, speedtest_pct(1984, 2000), 'pct'); assert_null(speedtest_pct(5, null), 'pct null');
 $r = speedtest_build_record('METRONET_GW','ixl5','203.0.113.45',['advertised_down'=>2000,'advertised_up'=>2000,'threshold_pct'=>80,'server_id'=>null], speedtest_parse_ookla(file_get_contents($fx.'/ookla_full.json')), null, '2026-06-29T08:38:33-05:00');
 assert_eq('pass', $r['state'], 'record state'); assert_eq(1984, (int)round($r["down_mbps"]), 'record down'); assert_eq('203.0.113.45', $r['external_ip'], 'record ext ip');

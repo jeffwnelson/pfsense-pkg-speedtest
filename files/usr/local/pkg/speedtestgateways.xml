@@ -89,7 +89,7 @@
 		<field>
 			<fielddescr>Interval</fielddescr>
 			<fieldname>interval</fieldname>
-			<description>How often to run this test automatically. Runs are staggered 7 minutes apart per gateway.</description>
+			<description>How often to run this test automatically. Each scheduled gateway advances the start minute by 7, wrapping at 60.</description>
 			<type>select_source</type>
 			<source><![CDATA[speedtest_select_rows(speedtest_interval_options())]]></source>
 			<source_name>name</source_name>

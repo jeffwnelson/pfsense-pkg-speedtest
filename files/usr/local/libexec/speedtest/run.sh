@@ -46,11 +46,11 @@ if [ -z "$addr" ]; then
 	export SPEEDTEST_PRESET_ERROR
 else
 	if command -v timeout >/dev/null 2>&1; then
-		tmo=timeout
+		tmo="timeout"
 	elif command -v gtimeout >/dev/null 2>&1; then
-		tmo=gtimeout
+		tmo="gtimeout"
 	else
-		tmo= # no timeout(1) available: run unbounded
+		tmo=
 	fi
 	set -- -f json --accept-license --accept-gdpr "--ip=$addr" --selection-details
 	if [ "$server_id" != 0 ]; then
@@ -59,7 +59,8 @@ else
 	if [ -n "$tmo" ]; then
 		"$tmo" -k 5 "$SPEEDTEST_TIMEOUT" "$bin" "$@" >"$out" 2>"$err"
 	else
-		"$bin" "$@" >"$out" 2>"$err"
+		SPEEDTEST_PRESET_ERROR="timeout utility unavailable"
+		export SPEEDTEST_PRESET_ERROR
 	fi
 	code=$?
 fi
@@ -72,6 +73,12 @@ finish() {
 finish
 frc=$?
 [ "$frc" -eq 0 ] && exit 0
+# A storage failure may have occurred after latest.json was published.
+# Preserve that result and report the problem instead of retrying the write.
+if [ "$frc" -eq 3 ]; then
+	logger -t speedtest "Could not persist all results for $gw" || :
+	exit 1
+fi
 
 # finish.php failed: record an error so the row never stays stale. Try PHP once
 # more with a preset error, then fall back to writing the record directly.

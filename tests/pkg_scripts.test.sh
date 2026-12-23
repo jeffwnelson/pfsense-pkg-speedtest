@@ -21,19 +21,23 @@ grep -q 'PKG_UPGRADE' "$tmp/post-deinstall.sh" || fail "no PKG_UPGRADE guard"
 
 # Run it with the destructive commands' paths redirected into $tmp.
 sbox() {
-	sed -e "s#/usr/local/bin/php -f /etc/rc.packages#true#" \
+	sed -e "s#/usr/local/share/pfSense-pkg-speedtest/db#$tmp/persistent#g" \
+		-e "s#/usr/local/bin/php -f /etc/rc.packages#true#" \
 		-e "s#/usr/local/libexec/speedtest#$tmp/libexec#g" \
 		-e "s#/var/db/speedtest#$tmp/db#g" \
 		-e "s#/var/run/speedtest#$tmp/run#g" "$tmp/post-deinstall.sh" >"$tmp/sbox.sh"
-	mkdir -p "$tmp/libexec" "$tmp/db" "$tmp/run"
+	mkdir -p "$tmp/persistent" "$tmp/libexec" "$tmp/db" "$tmp/run"
 	: >"$tmp/libexec/ookla-speedtest"
 	: >"$tmp/db/.remove-on-deinstall"
+	: >"$tmp/persistent/.remove-on-deinstall"
 }
 
 sbox
 (PKG_UPGRADE=true; export PKG_UPGRADE; sh "$tmp/sbox.sh") || fail "upgrade run failed"
 [ -e "$tmp/libexec/ookla-speedtest" ] || fail "upgrade removed the Ookla binary"
 [ -d "$tmp/db" ] || fail "upgrade wiped the data dir"
+
+[ -d "$tmp/persistent" ] || fail "upgrade wiped persistent results"
 
 # The self-updater's forced reinstall/rollback may not set PKG_UPGRADE; its lock must protect data too.
 sbox
@@ -49,6 +53,12 @@ sbox
 [ ! -e "$tmp/libexec/ookla-speedtest" ] || fail "deinstall kept the Ookla binary"
 [ ! -e "$tmp/db" ] || fail "deinstall kept data despite the removal marker"
 [ ! -e "$tmp/run" ] || fail "deinstall kept the runtime dir"
+
+[ ! -e "$tmp/persistent" ] || fail "RAM disk system kept marked results"
+sbox
+rm "$tmp/persistent/.remove-on-deinstall" "$tmp/db/.remove-on-deinstall"
+(unset PKG_UPGRADE; sh "$tmp/sbox.sh") || fail "unmarked deinstall failed"
+[ -d "$tmp/persistent" ] && [ -d "$tmp/db" ] || fail "unmarked results removed"
 
 [ "$rc" -eq 0 ] && echo "ok pkg scripts"
 exit "$rc"
