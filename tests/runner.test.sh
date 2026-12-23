@@ -16,7 +16,6 @@ rc=0
 
 fail() { echo "FAIL $1: $2"; rc=1; }
 
-# Env vars are exported inside subshells: FreeBSD sh does not export prefix assignments to functions.
 # field <root> <key>: read a key from METRO_GW's latest.json.
 field() {
 	# shellcheck disable=SC2016 # PHP code, not shell
@@ -35,9 +34,11 @@ setup() {
 	echo '{"advertised_down":2000,"advertised_up":null,"threshold_pct":80,"server_id":null}' >"$run_dir/gwcfg.json"
 }
 
-# go <addr> <bin>: run the runner synchronously (argument order of run.sh's usage line).
+# go <addr> <bin> [NAME=value ...]: apply overrides only to the runner process.
 go() {
-	sh "$run" METRO_GW ixl5 "$1" 0 "$root" "$run_dir" "$2" 100
+	addr=$1 binary=$2
+	shift 2
+	env "$@" sh "$run" METRO_GW ixl5 "$addr" 0 "$root" "$run_dir" "$binary" 100
 }
 
 cleaned() {
@@ -57,7 +58,7 @@ go 203.0.113.45 "$fake"
 cleaned runner_success
 
 setup runner_no_address "$NOOTHERS"
-(export FAKE_MARKER="$root/marker"; go "" "$fake")
+go "" "$fake" FAKE_MARKER="$root/marker"
 [ "$(field "$root" state)" = error ] || fail runner_no_address "state"
 [ "$(field "$root" error)" = "interface has no address" ] || fail runner_no_address "error=$(field "$root" error)"
 [ ! -e "$root/marker" ] || fail runner_no_address "binary was invoked"
@@ -73,7 +74,7 @@ esac
 cleaned runner_missing_binary
 
 setup runner_nonzero_exit "$NOOTHERS"
-(export FAKE_EXIT=1 FAKE_STDERR=boom; go 203.0.113.45 "$fake")
+go 203.0.113.45 "$fake" FAKE_EXIT=1 FAKE_STDERR=boom
 [ "$(field "$root" state)" = error ] || fail runner_nonzero_exit "state"
 case "$(field "$root" error)" in
 *boom*) ;;
@@ -83,7 +84,7 @@ cleaned runner_nonzero_exit
 
 setup runner_timeout "$NOOTHERS"
 start=$(date +%s)
-(export FAKE_DELAY=5 SPEEDTEST_TIMEOUT=1; go 203.0.113.45 "$fake")
+go 203.0.113.45 "$fake" FAKE_DELAY=5 SPEEDTEST_TIMEOUT=1
 elapsed=$(($(date +%s) - start))
 [ "$(field "$root" state)" = error ] || fail runner_timeout "state"
 [ "$(field "$root" error)" = "timed out after 1s" ] || fail runner_timeout "error=$(field "$root" error)"
@@ -97,7 +98,7 @@ cleaned runner_egress_mismatch
 
 # finish.php cannot load the library (or fails at all): run.sh still records an error.
 setup runner_finish_failure_writes_error "$NOOTHERS"
-(export SPEEDTEST_LIB=/nonexistent; go 203.0.113.45 "$fake" >/dev/null 2>&1)
+go 203.0.113.45 "$fake" SPEEDTEST_LIB=/nonexistent >/dev/null 2>&1
 [ "$(field "$root" state)" = error ] || fail runner_finish_failure_writes_error "state=$(field "$root" state)"
 case "$(field "$root" error)" in
 "finish.php failed (rc "[1-9]*")") ;;
@@ -124,12 +125,11 @@ go 203.0.113.45 "$fake"
 cleaned runner_default_trigger
 
 setup runner_no_timeout "$NOOTHERS"
-original_path=$PATH
 mkdir "$tmp/minimal"
 for tool in sh date dirname rm; do
 	ln -s "$(command -v "$tool")" "$tmp/minimal/$tool"
 done
-(export PATH="$tmp/minimal" FAKE_MARKER="$root/marker"; go 203.0.113.45 "$fake")
+go 203.0.113.45 "$fake" PATH="$tmp/minimal" FAKE_MARKER="$root/marker"
 [ "$(field "$root" error)" = "timeout utility unavailable" ] || fail runner_no_timeout "error"
 [ ! -e "$root/marker" ] || fail runner_no_timeout "binary was invoked"
 cleaned runner_no_timeout
@@ -141,7 +141,7 @@ cat >"$tmp/minimal/logger" <<'LOGGER'
 echo "$*" >"$FAKE_LOG"
 LOGGER
 chmod +x "$tmp/minimal/logger"
-if (export PATH="$tmp/minimal:$original_path" FAKE_LOG="$tmp/log"; go 203.0.113.45 "$fake" 2>/dev/null); then
+if go 203.0.113.45 "$fake" PATH="$tmp/minimal:$PATH" FAKE_LOG="$tmp/log" 2>/dev/null; then
 	fail runner_storage_error "expected nonzero exit"
 fi
 [ "$(field "$root" state)" = pass ] || fail runner_storage_error "latest result overwritten"
