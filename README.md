@@ -113,12 +113,22 @@ sh build.sh 0.0.0
 
 The package is written to `dist/`.
 
+### CI checks
+
+Pull requests run actionlint, PHPStan on the package libraries and Psalm taint analysis on the libraries and web pages. Psalm tracks existing findings for three JSON-encoded widget expressions in `.github/ci/psalm-baseline.xml`. Review changes to those expressions manually. The FreeBSD 15.1 VM installs and removes the package in a temporary root with the target ABI configured and hooks disabled. Test pfSense integration separately on FreeBSD 16.
+
+For releases after v0.4.0, verify the downloaded package with the GitHub CLI.
+
+```sh
+gh attestation verify "pfSense-pkg-speedtest-$VERSION.pkg" --repo jeffwnelson/pfsense-pkg-speedtest
+```
+
 ## Contributing
 
 Issues and pull requests are welcome.
 
 - Pull request titles must follow [Conventional Commits](https://www.conventionalcommits.org/) (for example `fix(widget): ...` or `feat: ...`). CI checks this.
-- Every merge to `main` makes a new release. The version and release notes come from the pull request title: `feat` bumps the minor version, everything else bumps the patch version.
+- Each squash merge to `main` queues a release. Cocogitto derives the version from the commits since the previous tag. The release job tags the tested commit only after analysis, the FreeBSD build, installation checks and provenance attestation succeed. Release notes are published on GitHub without a separate commit to `main`.
 - Please add or update tests in `tests/` with your change.
 
 ## Security
